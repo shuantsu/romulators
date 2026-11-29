@@ -1,0 +1,397 @@
+const PAGINATION_KEY = 'roms-pagination';
+const PAGE_SIZES = ['10', '20', '50', '100', 'all'];
+
+const state = {
+  q: '',
+  system: '',
+  sort: 'name',
+  dir: 'ASC',
+  onlyImages: false,
+  view: 'jogos',
+  page: 1,
+  limit: 20
+};
+
+const romById = new Map();
+const el = (id) => document.getElementById(id);
+
+function readPagination() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PAGINATION_KEY) || 'null');
+    if (!saved || typeof saved !== 'object') return;
+    const page = Number.parseInt(saved.page, 10);
+    if (Number.isInteger(page) && page > 0) state.page = page;
+    const limit = String(saved.limit);
+    if (PAGE_SIZES.includes(limit)) state.limit = limit === 'all' ? 'all' : Number(limit);
+  } catch {
+    return;
+  }
+}
+
+function persistPagination() {
+  try {
+    localStorage.setItem(PAGINATION_KEY, JSON.stringify({ page: state.page, limit: state.limit }));
+  } catch {
+    return;
+  }
+}
+
+function syncPaginationControls() {
+  el('pageSize').value = String(state.limit);
+}
+
+function syncViewControls() {
+  for (const [view, id] of [['jogos', 'gamesBtn'], ['lixeira', 'trashBtn'], ['favoritos', 'favoritesBtn']]) {
+    const button = el(id);
+    const active = state.view === view;
+    button.setAttribute('aria-pressed', String(active));
+    button.classList.toggle('border-amber-400', active);
+    button.classList.toggle('text-amber-300', active);
+  }
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  return `${(bytes / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`;
+}
+
+function launchCommand(rom) {
+  const extension = rom.filename.split('.').pop().toLowerCase();
+  const emulator = emulatorBySystem[rom.system] || emulatorByExtension[extension] || '';
+  return `${emulator} "${rom.rom_path}"`.trim();
+}
+
+let toastTimer;
+function toast(message, error = false) {
+  const node = el('toast');
+  node.textContent = message;
+  node.className = `fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-lg ${error ? 'bg-rose-500 text-white' : 'bg-emerald-400 text-slate-950'} text-sm font-medium shadow-lg`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => node.classList.add('hidden'), 2200);
+}
+
+async function api(url, options) {
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+async function loadStats() {
+  const stats = await api('/api/stats');
+  el('statRoms').textContent = stats.roms.toLocaleString('pt-BR');
+  el('statImages').textContent = stats.images.toLocaleString('pt-BR');
+  el('statSystems').textContent = stats.systems;
+  el('statSize').textContent = formatBytes(stats.bytes);
+  el('trashCount').textContent = stats.lixeira.toLocaleString('pt-BR');
+  el('favoriteCount').textContent = stats.favoritos.toLocaleString('pt-BR');
+}
+
+async function loadSystems() {
+  const systems = await api(`/api/systems?${new URLSearchParams({ view: state.view })}`);
+  const select = el('systemFilter');
+  const previous = select.value;
+  select.innerHTML = '<option value="">Todos os sistemas</option>';
+  for (const item of systems) {
+    const option = document.createElement('option');
+    option.value = item.system;
+    option.textContent = `${item.system} (${item.total})`;
+    select.appendChild(option);
+  }
+  select.value = systems.some((item) => item.system === previous) ? previous : '';
+  if (select.value !== previous) state.system = '';
+}
+
+function cardTemplate(rom) {
+  const imageError = "this.style.display='none';this.nextElementSibling.classList.remove('hidden')";
+  const trashData = rom.lixeira ? `data-restore-id="${rom.id}"` : `data-trash-id="${rom.id}"`;
+  const trashIcon = rom.lixeira ? '#icon-restore' : '#icon-trash';
+  const trashLabel = rom.lixeira ? `Restaurar ${rom.name}` : `Mandar ${rom.name} para a lixeira`;
+  const trashHover = rom.lixeira ? 'hover:border-emerald-400/60 hover:text-emerald-300' : 'hover:border-rose-400/60 hover:text-rose-300';
+  const favoriteIcon = rom.favorito ? '#icon-heart-filled' : '#icon-heart';
+  const favoriteLabel = rom.favorito ? `Remover ${rom.name} dos favoritos` : `Adicionar ${rom.name} aos favoritos`;
+  const favoriteColor = rom.favorito ? 'text-rose-400' : 'text-slate-400';
+  return `
+    <article class="card rounded-xl border border-edge bg-panel/70 overflow-hidden flex flex-col">
+      <div class="relative aspect-square bg-[#070a0f] border-b border-edge/60 overflow-hidden grid place-items-center">
+        <img src="/api/rom/${rom.id}/image" alt="${escapeHtml(rom.name)}" loading="lazy"
+          class="w-full h-full object-contain p-3" onerror="${imageError}">
+        <div class="hidden absolute inset-0 place-items-center text-slate-700 text-xs">sem imagem</div>
+        <span class="absolute top-2 left-2 text-[10px] px-2 py-1 rounded bg-black/70 text-amber-300 border border-amber-400/20">
+          ${escapeHtml(rom.system)}
+        </span>
+      </div>
+      <div class="p-4 flex flex-col gap-2 flex-1">
+        <div class="flex items-center gap-2">
+          <button ${trashData} type="button" aria-label="${escapeHtml(trashLabel)}" class="w-8 h-8 shrink-0 grid place-items-center rounded-md border border-edge ${trashHover} transition">
+            <svg aria-hidden="true" class="w-4 h-4"><use href="${trashIcon}"></use></svg>
+          </button>
+          <h3 class="flex-1 min-w-0 font-semibold text-sm text-white leading-snug line-clamp-2" title="${escapeHtml(rom.name)}">${escapeHtml(rom.name)}</h3>
+          <button data-favorite-id="${rom.id}" type="button" aria-pressed="${rom.favorito ? 'true' : 'false'}" aria-label="${escapeHtml(favoriteLabel)}" class="w-8 h-8 shrink-0 grid place-items-center rounded-md border border-edge ${favoriteColor} hover:border-rose-400/60 hover:text-rose-300 transition">
+            <svg aria-hidden="true" class="w-4 h-4"><use href="${favoriteIcon}"></use></svg>
+          </button>
+        </div>
+        <p class="text-[11px] text-slate-500 truncate" title="${escapeHtml(rom.filename)}">${escapeHtml(rom.filename)}</p>
+        <div class="rounded-lg bg-ink/80 border border-edge/70 p-2.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Comando</div>
+          <div class="font-mono text-[11px] text-sky-300 break-all leading-relaxed select-all">${escapeHtml(launchCommand(rom))}</div>
+        </div>
+        <div class="flex items-center justify-between gap-2 mt-auto pt-1">
+          <span class="text-[11px] text-slate-600">${formatBytes(rom.size)}</span>
+          <div class="flex gap-2">
+            <button data-copy-id="${rom.id}" class="px-2.5 py-1.5 text-[11px] rounded-md border border-edge hover:border-amber-400/60 hover:text-amber-300 transition">Copiar</button>
+            <button data-run-id="${rom.id}" class="px-2.5 py-1.5 text-[11px] rounded-md border border-edge hover:border-emerald-400/60 hover:text-emerald-300 transition">Executar comando</button>
+          </div>
+        </div>
+      </div>
+    </article>`;
+}
+
+async function loadRoms({ persist = true } = {}) {
+  const grid = el('grid');
+  grid.innerHTML = Array.from({ length: 8 }, () => '<div class="skeleton"></div>').join('');
+  el('empty').classList.add('hidden');
+  el('pagination').classList.add('hidden');
+
+  const params = new URLSearchParams({
+    q: state.q,
+    system: state.system,
+    sort: state.sort,
+    dir: state.dir,
+    onlyImages: state.onlyImages ? '1' : '0',
+    view: state.view,
+    page: String(state.page),
+    limit: String(state.limit)
+  });
+
+  if (persist) persistPagination();
+
+  try {
+    const data = await api(`/api/roms?${params}`);
+    romById.clear();
+    data.rows.forEach((rom) => romById.set(rom.id, rom));
+
+    if (data.page > data.pages) {
+      state.page = Math.max(1, data.pages);
+      return loadRoms();
+    }
+
+    grid.innerHTML = data.rows.map(cardTemplate).join('');
+    el('empty').classList.toggle('hidden', data.total !== 0);
+    el('emptyTitle').textContent = {
+      jogos: 'Nenhuma ROM encontrada.',
+      lixeira: 'A lixeira esta vazia.',
+      favoritos: 'Nenhum favorito ainda.'
+    }[state.view];
+    el('resultCount').textContent = data.total.toLocaleString('pt-BR');
+
+    if (data.pages > 1) {
+      el('pagination').classList.remove('hidden');
+      el('pageInfo').textContent = `${data.page} / ${data.pages}`;
+      el('prevPage').disabled = data.page <= 1;
+      el('nextPage').disabled = data.page >= data.pages;
+      el('prevPage').classList.toggle('opacity-40', data.page <= 1);
+      el('nextPage').classList.toggle('opacity-40', data.page >= data.pages);
+    }
+
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (error) {
+    grid.innerHTML = `<p class="col-span-full text-center text-rose-400 text-sm">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function debounce(fn, delay) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), delay);
+  };
+}
+
+async function copyPath(id) {
+  const rom = romById.get(id);
+  if (!rom) return;
+  const command = launchCommand(rom);
+  try {
+    await navigator.clipboard.writeText(command);
+    toast('Comando copiado');
+  } catch {
+    const helper = document.createElement('textarea');
+    helper.value = command;
+    document.body.appendChild(helper);
+    helper.select();
+    document.execCommand('copy');
+    helper.remove();
+    toast('Comando copiado');
+  }
+}
+
+async function runCommand(id) {
+  try {
+    await api(`/api/rom/${id}/run`, { method: 'POST' });
+    toast('Comando executado');
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+async function setFlag(id, column, flag, message) {
+  try {
+    await api(`/api/rom/${id}/${column}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ [column]: flag })
+    });
+    toast(message);
+    await loadStats();
+    await loadSystems();
+    loadRoms();
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+el('grid').addEventListener('click', (event) => {
+  const trashButton = event.target.closest('[data-trash-id]');
+  if (trashButton) return setFlag(Number(trashButton.dataset.trashId), 'lixeira', true, 'Jogo movido para a lixeira');
+  const restoreButton = event.target.closest('[data-restore-id]');
+  if (restoreButton) return setFlag(Number(restoreButton.dataset.restoreId), 'lixeira', false, 'Jogo restaurado');
+  const favoriteButton = event.target.closest('[data-favorite-id]');
+  if (favoriteButton) {
+    const rom = romById.get(Number(favoriteButton.dataset.favoriteId));
+    const flag = !rom?.favorito;
+    return setFlag(Number(favoriteButton.dataset.favoriteId), 'favorito', flag, flag ? 'Adicionado aos favoritos' : 'Removido dos favoritos');
+  }
+  const copyButton = event.target.closest('[data-copy-id]');
+  if (copyButton) return copyPath(Number(copyButton.dataset.copyId));
+  const runButton = event.target.closest('[data-run-id]');
+  if (runButton) return runCommand(Number(runButton.dataset.runId));
+});
+
+el('search').addEventListener('input', debounce((event) => {
+  state.q = event.target.value.trim();
+  state.page = 1;
+  loadRoms();
+}, 250));
+
+el('systemFilter').addEventListener('change', (event) => {
+  state.system = event.target.value;
+  state.page = 1;
+  loadRoms();
+});
+
+el('onlyImages').addEventListener('change', (event) => {
+  state.onlyImages = event.target.checked;
+  state.page = 1;
+  loadRoms();
+});
+
+el('sort').addEventListener('change', (event) => {
+  const [sort, dir] = event.target.value.split(':');
+  state.sort = sort;
+  state.dir = dir || 'ASC';
+  state.page = 1;
+  loadRoms();
+});
+
+el('pageSize').addEventListener('change', (event) => {
+  const value = event.target.value;
+  state.limit = value === 'all' ? 'all' : Number(value);
+  state.page = 1;
+  loadRoms();
+});
+
+async function setView(view) {
+  if (state.view === view) return;
+  state.view = view;
+  state.page = 1;
+  syncViewControls();
+  await loadSystems();
+  loadRoms();
+}
+
+el('gamesBtn').addEventListener('click', () => setView('jogos'));
+el('trashBtn').addEventListener('click', () => setView('lixeira'));
+el('favoritesBtn').addEventListener('click', () => setView('favoritos'));
+
+el('prevPage').addEventListener('click', () => {
+  if (state.page > 1) {
+    state.page -= 1;
+    loadRoms();
+  }
+});
+
+el('nextPage').addEventListener('click', () => {
+  state.page += 1;
+  loadRoms();
+});
+
+const modal = el('sqlModal');
+el('sqlBtn').addEventListener('click', () => {
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  el('sqlInput').focus();
+});
+el('closeSql').addEventListener('click', () => {
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+});
+modal.addEventListener('click', (event) => {
+  if (event.target === modal) el('closeSql').click();
+});
+
+el('runSql').addEventListener('click', async () => {
+  el('sqlInfo').textContent = 'executando...';
+  try {
+    const data = await api('/api/sql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sql: el('sqlInput').value })
+    });
+    el('sqlOutput').textContent = JSON.stringify(data.rows, null, 2);
+    el('sqlInfo').textContent = `${data.count} linha(s)`;
+  } catch (error) {
+    el('sqlOutput').textContent = error.message;
+    el('sqlInfo').textContent = 'erro';
+  }
+});
+
+el('reindexBtn').addEventListener('click', async () => {
+  const button = el('reindexBtn');
+  button.textContent = 'Indexando...';
+  button.disabled = true;
+  try {
+    const data = await api('/api/reindex', { method: 'POST' });
+    toast(data.output);
+    await loadStats();
+    await loadSystems();
+    loadRoms();
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    button.textContent = 'Reindexar';
+    button.disabled = false;
+  }
+});
+
+window.addEventListener('storage', (event) => {
+  if (event.key !== PAGINATION_KEY) return;
+  readPagination();
+  syncPaginationControls();
+  loadRoms({ persist: false });
+});
+
+readPagination();
+syncPaginationControls();
+syncViewControls();
+loadStats();
+loadSystems();
+loadRoms();

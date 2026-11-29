@@ -1,0 +1,7 @@
+node_modules/
+Minimal-Set-base/
+Minimal-Set-images/
+*.sqlite
+*_meta.xml
+*.log
+server.pid

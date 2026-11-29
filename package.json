@@ -1,0 +1,18 @@
+{
+  "name": "minimal-set-rom-browser",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Servidor Express para navegar o SQLite da colecao de ROMs",
+  "main": "server.js",
+  "scripts": {
+    "build-db": "node db/build-db.js",
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}

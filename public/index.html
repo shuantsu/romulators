@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Retro Collection - Navegador SQLite</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            ink: '#080b11',
+            panel: '#111826',
+            edge: '#223046',
+            accent: '#fbbf24'
+          }
+        }
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="bg-ink text-slate-200 min-h-screen antialiased selection:bg-amber-400/30">
+
+  <svg xmlns="http://www.w3.org/2000/svg" class="hidden" aria-hidden="true">
+    <symbol id="icon-trash" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M9 7V4h6v3m4 0-1 13H7L6 7m4 4v6m4-6v6"/></symbol>
+    <symbol id="icon-restore" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 4v6h6M4.5 10a8 8 0 1 1 1.7 7.3"/></symbol>
+    <symbol id="icon-heart" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 20.5 4.2 12.9a4.6 4.6 0 0 1 6.5-6.5l1.3 1.3 1.3-1.3a4.6 4.6 0 0 1 6.5 6.5L12 20.5Z"/></symbol>
+    <symbol id="icon-heart-filled" viewBox="0 0 24 24"><path fill="currentColor" d="M12 20.5 4.2 12.9a4.6 4.6 0 0 1 6.5-6.5l1.3 1.3 1.3-1.3a4.6 4.6 0 0 1 6.5 6.5L12 20.5Z"/></symbol>
+  </svg>
+
+  <header class="border-b border-edge/70 bg-[#0b1019]/90 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center gap-4 justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-lg bg-amber-400/10 border border-amber-400/40 grid place-items-center shadow-[0_0_20px_rgba(251,191,36,0.15)]">
+          <svg viewBox="0 0 24 24" class="w-6 h-6 text-amber-400" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="7" width="18" height="12" rx="2"/><path d="M7 11h4M9 9v4M16 11h.01M18.5 13.5h.01"/><path d="M8 7V4h8v3"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold tracking-tight text-white">Retro Collection</h1>
+          <p class="text-xs text-slate-500">SQLite ROM Browser</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center gap-1" role="group" aria-label="Coleções">
+          <button id="gamesBtn" type="button" aria-pressed="true" class="px-3 py-2 text-sm rounded-lg border border-amber-400 text-amber-300 bg-panel transition">Jogos</button>
+          <button id="trashBtn" type="button" aria-pressed="false" class="px-3 py-2 text-sm rounded-lg border border-edge bg-panel hover:border-amber-400/60 hover:text-amber-300 transition">
+            Lixeira (<span id="trashCount">0</span>)
+          </button>
+          <button id="favoritesBtn" type="button" aria-pressed="false" class="px-3 py-2 text-sm rounded-lg border border-edge bg-panel hover:border-amber-400/60 hover:text-amber-300 transition">
+            Favoritos (<span id="favoriteCount">0</span>)
+          </button>
+        </div>
+        <button id="sqlBtn" class="px-3 py-2 text-sm rounded-lg border border-edge bg-panel hover:border-amber-400/60 hover:text-amber-300 transition">
+          Console SQL
+        </button>
+        <button id="reindexBtn" class="px-3 py-2 text-sm rounded-lg border border-edge bg-panel hover:border-amber-400/60 hover:text-amber-300 transition">
+          Reindexar
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+
+    <section class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8" id="stats">
+      <div class="rounded-xl border border-edge bg-panel/60 p-4">
+        <p class="text-[11px] uppercase tracking-wider text-slate-500">ROMs</p>
+        <p class="text-2xl font-bold text-white mt-1" id="statRoms">-</p>
+      </div>
+      <div class="rounded-xl border border-edge bg-panel/60 p-4">
+        <p class="text-[11px] uppercase tracking-wider text-slate-500">Com imagem</p>
+        <p class="text-2xl font-bold text-amber-400 mt-1" id="statImages">-</p>
+      </div>
+      <div class="rounded-xl border border-edge bg-panel/60 p-4">
+        <p class="text-[11px] uppercase tracking-wider text-slate-500">Sistemas</p>
+        <p class="text-2xl font-bold text-sky-400 mt-1" id="statSystems">-</p>
+      </div>
+      <div class="rounded-xl border border-edge bg-panel/60 p-4">
+        <p class="text-[11px] uppercase tracking-wider text-slate-500">Tamanho total</p>
+        <p class="text-2xl font-bold text-emerald-400 mt-1" id="statSize">-</p>
+      </div>
+    </section>
+
+    <section class="rounded-xl border border-edge bg-panel/40 p-3 sm:p-4 mb-6">
+      <div class="flex flex-col lg:flex-row gap-3">
+        <div class="relative flex-1">
+          <svg viewBox="0 0 24 24" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5" stroke-linecap="round"/>
+          </svg>
+          <input id="search" type="search" placeholder="Buscar por nome, sistema ou caminho..." autocomplete="off"
+            class="w-full bg-ink border border-edge rounded-lg pl-9 pr-3 py-2.5 text-sm outline-none focus:border-amber-400/70 focus:ring-1 focus:ring-amber-400/30 placeholder:text-slate-600">
+        </div>
+
+        <select id="systemFilter" class="bg-ink border border-edge rounded-lg px-3 py-2.5 text-sm outline-none focus:border-amber-400/70">
+          <option value="">Todos os sistemas</option>
+        </select>
+
+        <select id="sort" class="bg-ink border border-edge rounded-lg px-3 py-2.5 text-sm outline-none focus:border-amber-400/70">
+          <option value="name">Nome (A-Z)</option>
+          <option value="name:desc">Nome (Z-A)</option>
+          <option value="system">Sistema</option>
+          <option value="size:desc">Maior arquivo</option>
+          <option value="size:asc">Menor arquivo</option>
+        </select>
+
+        <select id="pageSize" class="bg-ink border border-edge rounded-lg px-3 py-2.5 text-sm outline-none focus:border-amber-400/70">
+          <option value="10">10 por pagina</option>
+          <option value="20" selected>20 por pagina</option>
+          <option value="50">50 por pagina</option>
+          <option value="100">100 por pagina</option>
+          <option value="all">Todos</option>
+        </select>
+
+        <label class="flex items-center gap-2 px-2 text-sm text-slate-400 cursor-pointer whitespace-nowrap">
+          <input id="onlyImages" type="checkbox" class="w-4 h-4 accent-amber-400 rounded">
+          Com imagem
+        </label>
+      </div>
+    </section>
+
+    <div class="flex items-center justify-between mb-4">
+      <p class="text-sm text-slate-400"><span id="resultCount" class="font-semibold text-white">0</span> resultados</p>
+      <p class="text-xs text-slate-600">Fonte: <span class="text-slate-500">db/roms.sqlite</span></p>
+    </div>
+
+    <section id="grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"></section>
+
+    <div id="empty" class="hidden text-center py-20 text-slate-500">
+      <p id="emptyTitle" class="text-lg">Nenhuma ROM encontrada.</p>
+      <p class="text-sm mt-1">Tente outro termo ou remova os filtros.</p>
+    </div>
+
+    <nav id="pagination" class="flex items-center justify-center gap-3 mt-8 hidden">
+      <button id="prevPage" class="px-4 py-2 rounded-lg border border-edge bg-panel hover:border-amber-400/60 text-sm transition">Anterior</button>
+      <span id="pageInfo" class="text-sm text-slate-400"></span>
+      <button id="nextPage" class="px-4 py-2 rounded-lg border border-edge bg-panel hover:border-amber-400/60 text-sm transition">Próxima</button>
+    </nav>
+
+  </main>
+
+  <div id="sqlModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-4">
+    <div class="w-full max-w-4xl max-h-[85vh] flex flex-col rounded-2xl border border-edge bg-panel shadow-2xl">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-edge">
+        <div>
+          <h2 class="font-bold text-white">Console SQL</h2>
+          <p class="text-xs text-slate-500">Consultas de leitura sobre db/roms.sqlite</p>
+        </div>
+        <button id="closeSql" class="text-slate-500 hover:text-white text-2xl leading-none">&times;</button>
+      </div>
+      <div class="p-5 flex flex-col gap-3 min-h-0">
+        <textarea id="sqlInput" rows="4" class="w-full bg-ink border border-edge rounded-lg p-3 font-mono text-sm outline-none focus:border-amber-400/70 resize-y">SELECT id, system, name, rom_path FROM roms WHERE has_image = 1 LIMIT 10;</textarea>
+        <div class="flex items-center gap-3">
+          <button id="runSql" class="px-4 py-2 rounded-lg bg-amber-400 text-slate-900 font-semibold text-sm hover:bg-amber-300 transition">Executar</button>
+          <span id="sqlInfo" class="text-xs text-slate-500"></span>
+        </div>
+        <pre id="sqlOutput" class="flex-1 overflow-auto bg-ink border border-edge rounded-lg p-3 font-mono text-xs text-emerald-300 min-h-48"></pre>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] hidden px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 text-sm font-medium shadow-lg"></div>
+
+  <script src="/emulator-map.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
