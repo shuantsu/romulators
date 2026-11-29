@@ -45,6 +45,7 @@ function syncViewControls() {
     const button = el(id);
     const active = state.view === view;
     button.setAttribute('aria-pressed', String(active));
+    button.classList.toggle('border-edge', !active);
     button.classList.toggle('border-amber-400', active);
     button.classList.toggle('text-amber-300', active);
   }
