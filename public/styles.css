@@ -43,3 +43,58 @@ html {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
 }
+
+:root {
+  view-transition-name: none;
+}
+
+.rom-card {
+  view-transition-class: rom-card;
+}
+
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-group(.rom-card) {
+  animation-duration: 0.18s;
+  animation-timing-function: ease-in-out;
+}
+
+::view-transition-new(.rom-card):only-child {
+  animation-name: rom-card-in;
+}
+
+::view-transition-old(.rom-card):only-child {
+  animation-name: rom-card-out;
+}
+
+@keyframes rom-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
+@keyframes rom-card-out {
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .card {
+    transition: none;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

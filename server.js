@@ -8,6 +8,7 @@ const { emulatorBySystem, emulatorByExtension } = require(path.join(__dirname, '
 const root = __dirname;
 const dbPath = path.join(root, 'db', 'roms.sqlite');
 const buildScript = path.join(root, 'db', 'build-db.js');
+const romsDir = process.env.ROMS_DIR ? path.resolve(process.env.ROMS_DIR) : path.join(root, 'Minimal-Set-base', 'Roms');
 const port = Number(process.env.PORT) || 3000;
 
 if (!fs.existsSync(dbPath)) {
@@ -44,6 +45,48 @@ function launchCommand(rom) {
   const extension = rom.filename.split('.').pop().toLowerCase();
   const emulator = emulatorBySystem[rom.system] || emulatorByExtension[extension] || '';
   return `${emulator} "${rom.rom_path}"`.trim();
+}
+
+function copySystemRoms(system, destinationDir, { overwrite = false } = {}) {
+  const name = String(system || '').trim();
+  const folder = String(destinationDir || '').trim();
+  if (!name || !folder) {
+    const error = new Error('Sistema e pasta de destino sao obrigatorios');
+    error.status = 400;
+    throw error;
+  }
+
+  const destination = path.resolve(folder);
+  const sourceRoot = path.resolve(romsDir);
+  if (destination === sourceRoot || destination.startsWith(sourceRoot + path.sep)) {
+    const error = new Error('A pasta de destino nao pode ser a colecao de ROMs');
+    error.status = 400;
+    throw error;
+  }
+
+  const rows = db.prepare(`
+    SELECT filename, rom_path FROM roms
+    WHERE system = ? COLLATE NOCASE AND lixeira = 0
+    ORDER BY filename COLLATE NOCASE
+  `).all(name);
+
+  fs.mkdirSync(destination, { recursive: true });
+
+  const result = { system: name, destination, total: rows.length, copied: 0, skipped: 0, missing: 0 };
+  for (const rom of rows) {
+    const target = path.join(destination, path.basename(rom.filename));
+    if (!fs.existsSync(rom.rom_path)) {
+      result.missing += 1;
+      continue;
+    }
+    if (!overwrite && fs.existsSync(target)) {
+      result.skipped += 1;
+      continue;
+    }
+    fs.copyFileSync(rom.rom_path, target);
+    result.copied += 1;
+  }
+  return result;
 }
 
 const app = express();
@@ -145,6 +188,15 @@ app.post('/api/rom/:id/run', (req, res) => {
   }
 });
 
+app.post('/api/copy-system', (req, res) => {
+  try {
+    const overwrite = req.body?.overwrite === true || req.body?.overwrite === 1;
+    res.json({ ok: true, ...copySystemRoms(req.body?.system, req.body?.destination, { overwrite }) });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
 function updateFlag(column) {
   return (req, res) => {
     const id = Number.parseInt(req.params.id, 10);
@@ -190,6 +242,10 @@ app.post('/api/reindex', (_req, res) => {
   }
 });
 
-app.listen(port, () => {
-  console.log(`ROM Browser: http://localhost:${port}`);
-});
+if (require.main === module) {
+  app.listen(port, () => {
+    console.log(`ROM Browser: http://localhost:${port}`);
+  });
+}
+
+module.exports = { copySystemRoms };

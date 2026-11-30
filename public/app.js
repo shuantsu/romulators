@@ -9,10 +9,15 @@ const state = {
   onlyImages: false,
   view: 'jogos',
   page: 1,
-  limit: 20
+  limit: 20,
+  total: 0,
+  pages: 1
 };
 
+const VIEWS = ['jogos', 'lixeira', 'favoritos'];
 const romById = new Map();
+const systemsCache = new Map();
+let statsCache = null;
 const el = (id) => document.getElementById(id);
 
 function readPagination() {
@@ -86,8 +91,7 @@ async function api(url, options) {
   return data;
 }
 
-async function loadStats() {
-  const stats = await api('/api/stats');
+function renderStats(stats) {
   el('statRoms').textContent = stats.roms.toLocaleString('pt-BR');
   el('statImages').textContent = stats.images.toLocaleString('pt-BR');
   el('statSystems').textContent = stats.systems;
@@ -96,8 +100,19 @@ async function loadStats() {
   el('favoriteCount').textContent = stats.favoritos.toLocaleString('pt-BR');
 }
 
-async function loadSystems() {
-  const systems = await api(`/api/systems?${new URLSearchParams({ view: state.view })}`);
+async function loadStats() {
+  statsCache = await api('/api/stats');
+  renderStats(statsCache);
+}
+
+async function fetchSystems(view, { force = false } = {}) {
+  if (!force && systemsCache.has(view)) return systemsCache.get(view);
+  const systems = await api(`/api/systems?${new URLSearchParams({ view })}`);
+  systemsCache.set(view, systems);
+  return systems;
+}
+
+function renderSystemFilter(systems) {
   const select = el('systemFilter');
   const previous = select.value;
   select.innerHTML = '<option value="">Todos os sistemas</option>';
@@ -111,6 +126,32 @@ async function loadSystems() {
   if (select.value !== previous) state.system = '';
 }
 
+async function loadSystems() {
+  renderSystemFilter(await fetchSystems(state.view));
+}
+
+async function primeSystems() {
+  await Promise.all(VIEWS.map((view) => fetchSystems(view)));
+}
+
+function belongsToView(rom, view = state.view) {
+  if (view === 'lixeira') return rom.lixeira === 1;
+  return rom.lixeira === 0 && (view !== 'favoritos' || rom.favorito === 1);
+}
+
+function computePages(total = state.total) {
+  const limit = state.limit === 'all' ? Math.max(1, total) : state.limit;
+  return Math.max(1, Math.ceil(total / limit));
+}
+
+async function withCardTransition(update) {
+  if (typeof document.startViewTransition === 'function' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    await document.startViewTransition(update).finished.catch(() => {});
+  } else {
+    update();
+  }
+}
+
 function cardTemplate(rom) {
   const imageError = "this.style.display='none';this.nextElementSibling.classList.remove('hidden')";
   const trashData = rom.lixeira ? `data-restore-id="${rom.id}"` : `data-trash-id="${rom.id}"`;
@@ -121,7 +162,7 @@ function cardTemplate(rom) {
   const favoriteLabel = rom.favorito ? `Remover ${rom.name} dos favoritos` : `Adicionar ${rom.name} aos favoritos`;
   const favoriteColor = rom.favorito ? 'text-rose-400' : 'text-slate-400';
   return `
-    <article class="card rounded-xl border border-edge bg-panel/70 overflow-hidden flex flex-col">
+    <article data-rom-id="${rom.id}" style="view-transition-name: rom-${rom.id}" class="card rom-card rounded-xl border border-edge bg-panel/70 overflow-hidden flex flex-col">
       <div class="relative aspect-square bg-[#070a0f] border-b border-edge/60 overflow-hidden grid place-items-center">
         <img src="/api/rom/${rom.id}/image" alt="${escapeHtml(rom.name)}" loading="lazy"
           class="w-full h-full object-contain p-3" onerror="${imageError}">
@@ -156,7 +197,29 @@ function cardTemplate(rom) {
     </article>`;
 }
 
-async function loadRoms({ persist = true } = {}) {
+function buildCard(rom) {
+  const wrapper = document.createElement('div');
+  wrapper.innerHTML = cardTemplate(rom).trim();
+  return wrapper.firstElementChild;
+}
+
+function renderResultsMeta() {
+  el('resultCount').textContent = state.total.toLocaleString('pt-BR');
+  el('empty').classList.toggle('hidden', state.total !== 0);
+  el('emptyTitle').textContent = {
+    jogos: 'Nenhuma ROM encontrada.',
+    lixeira: 'A lixeira esta vazia.',
+    favoritos: 'Nenhum favorito ainda.'
+  }[state.view];
+  el('pagination').classList.toggle('hidden', state.pages <= 1);
+  el('pageInfo').textContent = `${state.page} / ${state.pages}`;
+  el('prevPage').disabled = state.page <= 1;
+  el('nextPage').disabled = state.page >= state.pages;
+  el('prevPage').classList.toggle('opacity-40', state.page <= 1);
+  el('nextPage').classList.toggle('opacity-40', state.page >= state.pages);
+}
+
+async function loadRoms({ persist = true, scroll = true } = {}) {
   const grid = el('grid');
   grid.innerHTML = Array.from({ length: 8 }, () => '<div class="skeleton"></div>').join('');
   el('empty').classList.add('hidden');
@@ -185,25 +248,14 @@ async function loadRoms({ persist = true } = {}) {
       return loadRoms();
     }
 
+    state.page = data.page;
+    state.total = data.total;
+    state.pages = data.pages;
+
     grid.innerHTML = data.rows.map(cardTemplate).join('');
-    el('empty').classList.toggle('hidden', data.total !== 0);
-    el('emptyTitle').textContent = {
-      jogos: 'Nenhuma ROM encontrada.',
-      lixeira: 'A lixeira esta vazia.',
-      favoritos: 'Nenhum favorito ainda.'
-    }[state.view];
-    el('resultCount').textContent = data.total.toLocaleString('pt-BR');
+    renderResultsMeta();
 
-    if (data.pages > 1) {
-      el('pagination').classList.remove('hidden');
-      el('pageInfo').textContent = `${data.page} / ${data.pages}`;
-      el('prevPage').disabled = data.page <= 1;
-      el('nextPage').disabled = data.page >= data.pages;
-      el('prevPage').classList.toggle('opacity-40', data.page <= 1);
-      el('nextPage').classList.toggle('opacity-40', data.page >= data.pages);
-    }
-
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (error) {
     grid.innerHTML = `<p class="col-span-full text-center text-rose-400 text-sm">${escapeHtml(error.message)}</p>`;
   }
@@ -244,17 +296,89 @@ async function runCommand(id) {
   }
 }
 
+function updateStatsCache(before, after) {
+  if (!statsCache) return;
+
+  const trashDelta = Number(after.lixeira) - Number(before.lixeira);
+  if (trashDelta) {
+    const activeSystems = systemsCache.get('jogos');
+    const activeSystem = activeSystems?.find((item) => item.system === before.system);
+    statsCache.lixeira = Math.max(0, statsCache.lixeira + trashDelta);
+    statsCache.roms = Math.max(0, statsCache.roms - trashDelta);
+    statsCache.images = Math.max(0, statsCache.images - (before.has_image ? trashDelta : 0));
+    statsCache.bytes = Math.max(0, statsCache.bytes - before.size * trashDelta);
+    if (trashDelta === 1 && (activeSystem?.total ?? 1) <= 1) statsCache.systems = Math.max(0, statsCache.systems - 1);
+    if (trashDelta === -1 && !(activeSystem?.total > 0)) statsCache.systems += 1;
+  }
+
+  const favoriteDelta = Number(after.favorito && !after.lixeira) - Number(before.favorito && !before.lixeira);
+  statsCache.favoritos = Math.max(0, statsCache.favoritos + favoriteDelta);
+}
+
+function updateSystemsCache(before, after) {
+  for (const view of VIEWS) {
+    const systems = systemsCache.get(view);
+    if (!systems) continue;
+    const beforeIn = belongsToView(before, view);
+    const afterIn = belongsToView(after, view);
+    if (beforeIn === afterIn) continue;
+
+    const index = systems.findIndex((item) => item.system === before.system);
+    if (beforeIn && !afterIn) {
+      if (index >= 0) {
+        systems[index].total -= 1;
+        if (systems[index].total <= 0) systems.splice(index, 1);
+      }
+    } else {
+      if (index >= 0) systems[index].total += 1;
+      else systems.push({ system: before.system, total: 1, images: before.has_image });
+      systems.sort((a, b) => a.system.localeCompare(b.system, undefined, { sensitivity: 'base' }));
+    }
+  }
+}
+
+async function applyFlagChange(before, after) {
+  romById.set(after.id, after);
+
+  const card = el('grid').querySelector(`[data-rom-id="${after.id}"]`);
+  const staysInView = belongsToView(after);
+  if (card && staysInView) await withCardTransition(() => card.replaceWith(buildCard(after)));
+  else if (card && !staysInView) await withCardTransition(() => card.remove());
+
+  updateStatsCache(before, after);
+  updateSystemsCache(before, after);
+  if (statsCache) renderStats(statsCache);
+
+  const previousSystem = state.system;
+  renderSystemFilter(systemsCache.get(state.view) || []);
+
+  if (belongsToView(before) !== staysInView) state.total = Math.max(0, state.total + (staysInView ? 1 : -1));
+  state.pages = computePages();
+  const pageChanged = state.page > state.pages;
+  if (pageChanged) state.page = state.pages;
+  renderResultsMeta();
+
+  const gridIsEmpty = !el('grid').querySelector('[data-rom-id]');
+  if (state.system !== previousSystem || pageChanged || (gridIsEmpty && state.total > 0)) {
+    await loadRoms({ scroll: false });
+  }
+}
+
 async function setFlag(id, column, flag, message) {
+  const before = romById.get(id);
+  if (!before) {
+    await loadRoms({ scroll: false });
+    return;
+  }
+
   try {
-    await api(`/api/rom/${id}/${column}`, {
+    const data = await api(`/api/rom/${id}/${column}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ [column]: flag })
     });
+    await applyFlagChange(before, { ...before, [column]: data[column] ? 1 : 0 });
     toast(message);
-    await loadStats();
-    await loadSystems();
-    loadRoms();
   } catch (error) {
     toast(error.message, true);
   }
@@ -372,6 +496,7 @@ el('reindexBtn').addEventListener('click', async () => {
   try {
     const data = await api('/api/reindex', { method: 'POST' });
     toast(data.output);
+    systemsCache.clear();
     await loadStats();
     await loadSystems();
     loadRoms();
@@ -394,5 +519,5 @@ readPagination();
 syncPaginationControls();
 syncViewControls();
 loadStats();
-loadSystems();
+primeSystems().then(() => loadSystems()).catch(() => loadSystems());
 loadRoms();
