@@ -15,7 +15,8 @@ const state = {
   pages: 1
 };
 
-const VIEWS = ['jogos', 'lixeira', 'favoritos'];
+const VIEWS = ['jogos', 'lixeira', 'favoritos', 'reviews'];
+const REVIEW_STUB = `INTRODUÇÃO\n\nGRÁFICOS\n\nAUDIO\n\nJOGABILIDADE\n\nDIVERSÃO\n\nHISTÓRIA\n\nQUANTIA DE MISTICISMO/VIOLENCIA/OUTROS\n\nCONCLUSÃO`;
 const romById = new Map();
 const systemsCache = new Map();
 let statsCache = null;
@@ -68,7 +69,7 @@ function persistSort() {
 }
 
 function syncViewControls() {
-  for (const [view, id] of [['jogos', 'gamesBtn'], ['lixeira', 'trashBtn'], ['favoritos', 'favoritesBtn']]) {
+  for (const [view, id] of [['jogos', 'gamesBtn'], ['lixeira', 'trashBtn'], ['favoritos', 'favoritesBtn'], ['reviews', 'reviewsBtn']]) {
     const button = el(id);
     const active = state.view === view;
     button.setAttribute('aria-pressed', String(active));
@@ -160,6 +161,7 @@ function renderStats(stats) {
   el('statOpens').textContent = (stats.totalOpens ?? 0).toLocaleString('pt-BR');
   el('trashCount').textContent = stats.lixeira.toLocaleString('pt-BR');
   el('favoriteCount').textContent = stats.favoritos.toLocaleString('pt-BR');
+  el('reviewCount').textContent = (stats.reviews ?? 0).toLocaleString('pt-BR');
 }
 
 async function loadStats() {
@@ -198,6 +200,7 @@ async function primeSystems() {
 
 function belongsToView(rom, view = state.view) {
   if (view === 'lixeira') return rom.lixeira === 1;
+  if (view === 'reviews') return rom.lixeira === 0 && (rom.open_count || 0) > 0;
   return rom.lixeira === 0 && (view !== 'favoritos' || rom.favorito === 1);
 }
 
@@ -262,13 +265,39 @@ function buildCard(rom) {
   return wrapper.firstElementChild;
 }
 
+function reviewRowTemplate(rom) {
+  const imageError = "this.style.display='none';this.nextElementSibling.classList.remove('hidden')";
+  const review = rom.review && rom.review.trim() ? rom.review : REVIEW_STUB;
+  return `
+    <article data-rom-id="${rom.id}" class="card rom-card rounded-xl border border-edge bg-panel/70 p-4 flex flex-col sm:flex-row gap-4">
+      <div class="relative w-full sm:w-40 aspect-square shrink-0 bg-[#070a0f] border border-edge/60 rounded-lg overflow-hidden grid place-items-center">
+        <img src="/api/rom/${rom.id}/image?v=${encodeURIComponent(`${rom.system}/${rom.filename}`)}" alt="${escapeHtml(rom.name)}" loading="lazy"
+          class="w-full h-full object-contain p-3" onerror="${imageError}">
+        <div class="hidden absolute inset-0 place-items-center text-slate-700 text-xs">sem imagem</div>
+        <span class="absolute top-2 left-2 text-[10px] px-2 py-1 rounded bg-black/70 text-amber-300 border border-amber-400/20">
+          ${escapeHtml(rom.system)}
+        </span>
+      </div>
+      <div class="flex-1 min-w-0 flex flex-col gap-2">
+        <div class="flex items-center gap-2">
+          <h3 class="flex-1 min-w-0 font-semibold text-white leading-snug line-clamp-2" title="${escapeHtml(rom.name)}">${escapeHtml(rom.name)}</h3>
+          <button data-run-id="${rom.id}" class="px-2.5 py-1.5 text-[11px] rounded-md border border-edge hover:border-emerald-400/60 hover:text-emerald-300 transition">Executar</button>
+        </div>
+        <p data-open-count class="text-sm font-semibold tracking-tight ${openCountClass(rom.open_count)}">${formatOpenCount(rom.open_count)}</p>
+        <textarea data-review-id="${rom.id}" rows="12" spellcheck="true" placeholder="Escreva seu review..."
+          class="w-full bg-ink border border-edge rounded-lg p-3 font-mono text-xs text-slate-200 outline-none focus:border-amber-400/70 resize-y leading-relaxed">${escapeHtml(review)}</textarea>
+      </div>
+    </article>`;
+}
+
 function renderResultsMeta() {
   el('resultCount').textContent = state.total.toLocaleString('pt-BR');
   el('empty').classList.toggle('hidden', state.total !== 0);
   el('emptyTitle').textContent = {
     jogos: 'Nenhuma ROM encontrada.',
     lixeira: 'A lixeira esta vazia.',
-    favoritos: 'Nenhum favorito ainda.'
+    favoritos: 'Nenhum favorito ainda.',
+    reviews: 'Nenhum jogo aberto ainda.'
   }[state.view];
   el('pagination').classList.toggle('hidden', state.pages <= 1);
   el('pageInfo').textContent = `${state.page} / ${state.pages}`;
@@ -279,8 +308,14 @@ function renderResultsMeta() {
 }
 
 async function loadRoms({ persist = true, scroll = true } = {}) {
+  const isReviews = state.view === 'reviews';
   const grid = el('grid');
-  grid.innerHTML = Array.from({ length: 8 }, () => '<div class="skeleton"></div>').join('');
+  const list = el('reviewsList');
+  const target = isReviews ? list : grid;
+  const skeleton = Array.from({ length: 8 }, () => '<div class="skeleton"></div>').join('');
+  target.innerHTML = skeleton;
+  grid.classList.toggle('hidden', isReviews);
+  list.classList.toggle('hidden', !isReviews);
   el('empty').classList.add('hidden');
   el('pagination').classList.add('hidden');
 
@@ -311,12 +346,14 @@ async function loadRoms({ persist = true, scroll = true } = {}) {
     state.total = data.total;
     state.pages = data.pages;
 
-    grid.innerHTML = data.rows.map(cardTemplate).join('');
+    target.innerHTML = isReviews
+      ? data.rows.map(reviewRowTemplate).join('')
+      : data.rows.map(cardTemplate).join('');
     renderResultsMeta();
 
     if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (error) {
-    grid.innerHTML = `<p class="col-span-full text-center text-rose-400 text-sm">${escapeHtml(error.message)}</p>`;
+    target.innerHTML = `<p class="col-span-full text-center text-rose-400 text-sm">${escapeHtml(error.message)}</p>`;
   }
 }
 
@@ -328,15 +365,38 @@ function debounce(fn, delay) {
   };
 }
 
+const reviewTimers = new Map();
+
+function scheduleReviewSave(id, value) {
+  clearTimeout(reviewTimers.get(id));
+  reviewTimers.set(id, setTimeout(() => saveReview(id, value), 600));
+}
+
+async function saveReview(id, value) {
+  reviewTimers.delete(id);
+  try {
+    await api(`/api/rom/${id}/review`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ review: value })
+    });
+    const rom = romById.get(id);
+    if (rom) rom.review = value;
+    toast('Review salvo');
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
 async function runCommand(id) {
-  const button = el('grid').querySelector(`[data-run-id="${id}"]`);
+  const button = document.querySelector(`[data-run-id="${id}"]`);
   if (button?.disabled) return;
   if (button) button.disabled = true;
   try {
     const data = await api(`/api/rom/${id}/run`, { method: 'POST' });
     const rom = romById.get(id);
     if (rom) rom.open_count = data.open_count;
-    const counter = el('grid').querySelector(`[data-rom-id="${id}"] [data-open-count]`);
+    const counter = document.querySelector(`[data-rom-id="${id}"] [data-open-count]`);
     if (counter) {
       counter.textContent = formatOpenCount(data.open_count);
       counter.className = `text-sm font-semibold tracking-tight ${openCountClass(data.open_count)}`;
@@ -347,7 +407,7 @@ async function runCommand(id) {
     }
     if (state.sort === 'open_count') {
       await loadRoms({ scroll: false });
-      const card = el('grid').querySelector(`[data-rom-id="${id}"]`);
+      const card = document.querySelector(`[data-rom-id="${id}"]`);
       if (card) {
         const header = document.querySelector('header');
         const offset = header ? header.offsetHeight : 0;
@@ -517,7 +577,21 @@ async function setView(view) {
   if (state.view === view) return;
   state.view = view;
   state.page = 1;
+  const isReviews = view === 'reviews';
+  if (isReviews) {
+    state.sort = 'open_count';
+    state.dir = 'DESC';
+    el('sort').value = 'open_count:desc';
+  } else {
+    state.sort = 'name';
+    state.dir = 'ASC';
+    el('sort').value = 'name';
+    readSort();
+  }
+  el('sort').classList.toggle('hidden', isReviews);
+  el('quickSortGroup').classList.toggle('hidden', isReviews);
   syncViewControls();
+  syncQuickSort();
   await loadSystems();
   loadRoms();
 }
@@ -525,6 +599,13 @@ async function setView(view) {
 el('gamesBtn').addEventListener('click', () => setView('jogos'));
 el('trashBtn').addEventListener('click', () => setView('lixeira'));
 el('favoritesBtn').addEventListener('click', () => setView('favoritos'));
+el('reviewsBtn').addEventListener('click', () => setView('reviews'));
+
+el('reviewsList').addEventListener('keyup', (event) => {
+  const area = event.target.closest('[data-review-id]');
+  if (!area) return;
+  scheduleReviewSave(Number(area.dataset.reviewId), area.value);
+});
 
 el('prevPage').addEventListener('click', () => {
   if (state.page > 1) {

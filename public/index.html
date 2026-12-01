@@ -53,6 +53,9 @@
           <button id="favoritesBtn" type="button" aria-pressed="false" class="px-3 py-2 text-sm rounded-lg border border-edge bg-panel hover:border-amber-400/60 hover:text-amber-300 transition">
             Favoritos (<span id="favoriteCount">0</span>)
           </button>
+          <button id="reviewsBtn" type="button" aria-pressed="false" class="px-3 py-2 text-sm rounded-lg border border-edge bg-panel hover:border-amber-400/60 hover:text-amber-300 transition">
+            Reviews (<span id="reviewCount">0</span>)
+          </button>
         </div>
         <button id="sqlBtn" class="px-3 py-2 text-sm rounded-lg border border-edge bg-panel hover:border-amber-400/60 hover:text-amber-300 transition">
           Console SQL
@@ -134,7 +137,7 @@
 
     <div class="flex items-center justify-between mb-4">
       <p class="text-sm text-slate-400"><span id="resultCount" class="font-semibold text-white">0</span> resultados</p>
-      <div class="flex items-center gap-2" role="group" aria-label="Ordenação rápida">
+      <div id="quickSortGroup" class="flex items-center gap-2" role="group" aria-label="Ordenação rápida">
         <span class="text-xs text-slate-600">Ordenar:</span>
         <button id="quickAlpha" type="button" aria-pressed="true" class="px-2.5 py-1 text-xs rounded-md border border-amber-400 text-amber-300 bg-panel transition">Alfabético</button>
         <button id="quickPlayed" type="button" aria-pressed="false" title="Mais jogados primeiro; em empate, ordem alfabética" class="px-2.5 py-1 text-xs rounded-md border border-edge bg-panel text-slate-400 hover:border-amber-400/60 hover:text-amber-300 transition">Mais jogados</button>
@@ -142,6 +145,7 @@
     </div>
 
     <section id="grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"></section>
+    <section id="reviewsList" class="hidden flex flex-col gap-4"></section>
 
     <div id="empty" class="hidden text-center py-20 text-slate-500">
       <p id="emptyTitle" class="text-lg">Nenhuma ROM encontrada.</p>

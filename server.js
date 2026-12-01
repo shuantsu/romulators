@@ -33,19 +33,23 @@ function openDb() {
   if (!columns.some((column) => column.name === 'open_count')) {
     database.exec('ALTER TABLE roms ADD COLUMN open_count INTEGER NOT NULL DEFAULT 0');
   }
+  if (!columns.some((column) => column.name === 'review')) {
+    database.exec('ALTER TABLE roms ADD COLUMN review TEXT');
+  }
   return database;
 }
 
 let db = openDb();
 
 function viewFromQuery(value) {
-  return ['jogos', 'lixeira', 'favoritos'].includes(value) ? value : 'jogos';
+  return ['jogos', 'lixeira', 'favoritos', 'reviews'].includes(value) ? value : 'jogos';
 }
 
 function viewConditions(view) {
   const conditions = ['lixeira = ?'];
   const params = [view === 'lixeira' ? 1 : 0];
   if (view === 'favoritos') conditions.push('favorito = 1');
+  if (view === 'reviews') conditions.push('open_count > 0');
   return { conditions, params };
 }
 
@@ -183,7 +187,7 @@ function importRom(system, romSourcePath, imageSourcePath) {
     );
 
     return db.prepare(`
-      SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at, open_count
+      SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at, open_count, review
       FROM roms WHERE id = ?
     `).get(info.lastInsertRowid);
   } catch (error) {
@@ -206,6 +210,7 @@ app.get('/api/stats', (_req, res) => {
            SUM(CASE WHEN lixeira = 0 THEN size ELSE 0 END) AS bytes,
            SUM(lixeira) AS lixeira,
            SUM(CASE WHEN lixeira = 0 AND favorito = 1 THEN 1 ELSE 0 END) AS favoritos,
+           SUM(CASE WHEN lixeira = 0 AND open_count > 0 THEN 1 ELSE 0 END) AS reviews,
            SUM(open_count) AS totalOpens
     FROM roms
   `).get();
@@ -216,6 +221,7 @@ app.get('/api/stats', (_req, res) => {
     bytes: stats.bytes ?? 0,
     lixeira: stats.lixeira ?? 0,
     favoritos: stats.favoritos ?? 0,
+    reviews: stats.reviews ?? 0,
     totalOpens: stats.totalOpens ?? 0
   });
 });
@@ -267,7 +273,7 @@ app.get('/api/roms', (req, res) => {
       ? `ORDER BY name COLLATE NOCASE ${dir}, id ASC`
       : `ORDER BY ${sort} ${dir}, id ASC`;
   const rows = db.prepare(`
-    SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at, open_count
+    SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at, open_count, review
     FROM roms ${finalWhere}
     ${orderBy}
     ${pagination}
@@ -357,6 +363,18 @@ function updateFlag(column) {
 
 app.patch('/api/rom/:id/lixeira', updateFlag('lixeira'));
 app.patch('/api/rom/:id/favorito', updateFlag('favorito'));
+
+app.patch('/api/rom/:id/review', (req, res) => {
+  const id = Number.parseInt(req.params.id, 10);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'ID invalido' });
+  const review = req.body?.review;
+  if (typeof review !== 'string' || review.length > 20000) {
+    return res.status(400).json({ error: 'Review invalido' });
+  }
+  const info = db.prepare('UPDATE roms SET review = ? WHERE id = ?').run(review, id);
+  if (!info.changes) return res.status(404).json({ error: 'ROM nao encontrada' });
+  res.json({ ok: true, id, review });
+});
 
 app.post('/api/sql', (req, res) => {
   const sql = String(req.body?.sql || '').trim().replace(/;+\s*$/, '');

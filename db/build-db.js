@@ -35,7 +35,7 @@ function walk(dir) {
 }
 
 function readPrevious() {
-  const empty = { trashed: new Set(), favorites: new Set(), addedAt: new Map(), openCount: new Map() };
+  const empty = { trashed: new Set(), favorites: new Set(), addedAt: new Map(), openCount: new Map(), reviews: new Map() };
   if (!fs.existsSync(dbPath)) return empty;
   try {
     const previous = new DatabaseSync(dbPath, { readOnly: true });
@@ -44,6 +44,7 @@ function readPrevious() {
     const hasFavorito = columns.some((column) => column.name === 'favorito');
     const hasAddedAt = columns.some((column) => column.name === 'added_at');
     const hasOpenCount = columns.some((column) => column.name === 'open_count');
+    const hasReview = columns.some((column) => column.name === 'review');
     const conditions = [];
     if (hasLixeira) conditions.push('lixeira = 1');
     if (hasFavorito) conditions.push('favorito = 1');
@@ -65,12 +66,19 @@ function readPrevious() {
         openCount.set(row.rom_path, row.open_count);
       }
     }
+    const reviews = new Map();
+    if (hasReview) {
+      for (const row of previous.prepare('SELECT rom_path, review FROM roms WHERE review IS NOT NULL AND review != \'\'').all()) {
+        reviews.set(row.rom_path, row.review);
+      }
+    }
     previous.close();
     return {
       trashed: new Set(rows.filter((row) => row.lixeira).map((row) => row.rom_path)),
       favorites: new Set(rows.filter((row) => row.favorito).map((row) => row.rom_path)),
       addedAt,
-      openCount
+      openCount,
+      reviews
     };
   } catch {
     return empty;
@@ -96,7 +104,8 @@ db.exec(`
     lixeira INTEGER NOT NULL DEFAULT 0,
     favorito INTEGER NOT NULL DEFAULT 0,
     added_at TEXT,
-    open_count INTEGER NOT NULL DEFAULT 0
+    open_count INTEGER NOT NULL DEFAULT 0,
+    review TEXT
   );
   CREATE INDEX idx_roms_system ON roms(system);
   CREATE INDEX idx_roms_name ON roms(name);
@@ -107,8 +116,8 @@ db.exec(`
 `);
 
 const insert = db.prepare(`
-  INSERT INTO roms (system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at, open_count)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO roms (system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at, open_count, review)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 
 let total = 0;
@@ -142,7 +151,8 @@ for (const romPath of walk(romsDir)) {
     previous.trashed.has(absolutePath) ? 1 : 0,
     previous.favorites.has(absolutePath) ? 1 : 0,
     addedAt,
-    previous.openCount.get(absolutePath) ?? 0
+    previous.openCount.get(absolutePath) ?? 0,
+    previous.reviews.get(absolutePath) ?? null
   );
 
   total += 1;
