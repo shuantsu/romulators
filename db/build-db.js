@@ -28,6 +28,7 @@ function walk(dir) {
       continue;
     }
     if (SAVE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) continue;
+    if (/\.ss\d+$/i.test(entry.name)) continue;
     found.push(full);
   }
   return found;
