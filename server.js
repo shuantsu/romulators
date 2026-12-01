@@ -9,7 +9,9 @@ const root = __dirname;
 const dbPath = path.join(root, 'db', 'roms.sqlite');
 const buildScript = path.join(root, 'db', 'build-db.js');
 const romsDir = process.env.ROMS_DIR ? path.resolve(process.env.ROMS_DIR) : path.join(root, 'Minimal-Set-base', 'Roms');
+const imagesDir = path.join(root, 'Minimal-Set-images');
 const port = Number(process.env.PORT) || 3000;
+const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp'];
 
 if (!fs.existsSync(dbPath)) {
   console.error('Banco nao encontrado. Rode: npm run build-db');
@@ -24,6 +26,9 @@ function openDb() {
   }
   if (!columns.some((column) => column.name === 'favorito')) {
     database.exec('ALTER TABLE roms ADD COLUMN favorito INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!columns.some((column) => column.name === 'added_at')) {
+    database.exec('ALTER TABLE roms ADD COLUMN added_at TEXT');
   }
   return database;
 }
@@ -89,6 +94,94 @@ function copySystemRoms(system, destinationDir, { overwrite = false } = {}) {
   return result;
 }
 
+function listRomsSystems() {
+  if (!fs.existsSync(romsDir)) return [];
+  return fs.readdirSync(romsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+function moveFile(source, target) {
+  if (path.resolve(source) === path.resolve(target)) return;
+  if (fs.existsSync(target)) fs.rmSync(target, { force: true });
+  try {
+    fs.renameSync(source, target);
+  } catch (error) {
+    if (error.code !== 'EXDEV') throw error;
+    fs.copyFileSync(source, target);
+    fs.unlinkSync(source);
+  }
+}
+
+function importRom(system, romSourcePath, imageSourcePath) {
+  const name = String(system || '').trim();
+  const romSource = String(romSourcePath || '').trim();
+  const imageSource = String(imageSourcePath || '').trim();
+  const fail = (message, status) => {
+    const error = new Error(message);
+    error.status = status;
+    throw error;
+  };
+
+  if (!name || !romSource || !imageSource) fail('Sistema, ROM e imagem sao obrigatorios', 400);
+  if (!listRomsSystems().includes(name)) fail(`Sistema "${name}" nao encontrado`, 400);
+
+  const resolvedRom = path.resolve(romSource);
+  const resolvedImage = path.resolve(imageSource);
+  if (!fs.existsSync(resolvedRom) || !fs.statSync(resolvedRom).isFile()) fail('Arquivo da ROM nao encontrado', 400);
+  if (!fs.existsSync(resolvedImage) || !fs.statSync(resolvedImage).isFile()) fail('Arquivo da imagem nao encontrado', 400);
+  if (path.extname(resolvedRom).toLowerCase() !== '.zip') fail('A ROM deve ser um arquivo .zip', 400);
+
+  const imageExt = path.extname(resolvedImage).toLowerCase();
+  if (!IMAGE_EXTENSIONS.includes(imageExt)) fail(`Formato de imagem nao suportado (${IMAGE_EXTENSIONS.join(', ')})`, 400);
+
+  const filename = path.basename(resolvedRom);
+  const targetRom = path.join(romsDir, name, filename);
+  if (fs.existsSync(targetRom)) fail(`Ja existe uma ROM chamada "${filename}" em ${name}`, 409);
+
+  const displayName = filename.replace(/\.[^.]+$/, '');
+  const imageName = `${filename}${imageExt}`;
+  const resDir = path.join(imagesDir, '300x300', 'Roms', name, '.res');
+  const targetImage = path.join(resDir, imageName);
+
+  fs.mkdirSync(path.dirname(targetRom), { recursive: true });
+  fs.mkdirSync(resDir, { recursive: true });
+
+  moveFile(resolvedRom, targetRom);
+  try {
+    moveFile(resolvedImage, targetImage);
+  } catch (error) {
+    try { moveFile(targetRom, resolvedRom); } catch { /* ignore rollback failure */ }
+    throw error;
+  }
+
+  try {
+    const info = db.prepare(`
+      INSERT INTO roms (system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?)
+    `).run(
+      name,
+      displayName,
+      filename,
+      path.resolve(targetRom),
+      targetImage,
+      targetImage,
+      fs.statSync(targetRom).size,
+      new Date().toISOString()
+    );
+
+    return db.prepare(`
+      SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at
+      FROM roms WHERE id = ?
+    `).get(info.lastInsertRowid);
+  } catch (error) {
+    try { moveFile(targetImage, resolvedImage); } catch { /* ignore rollback failure */ }
+    try { moveFile(targetRom, resolvedRom); } catch { /* ignore rollback failure */ }
+    throw error;
+  }
+}
+
 const app = express();
 
 app.use(express.json());
@@ -126,7 +219,7 @@ app.get('/api/systems', (req, res) => {
 app.get('/api/roms', (req, res) => {
   const search = String(req.query.q || '').trim();
   const system = String(req.query.system || '').trim();
-  const sort = ['name', 'system', 'size', 'filename'].includes(req.query.sort) ? req.query.sort : 'name';
+  const sort = ['name', 'system', 'size', 'filename', 'added_at'].includes(req.query.sort) ? req.query.sort : 'name';
   const dir = String(req.query.dir).toUpperCase() === 'DESC' ? 'DESC' : 'ASC';
   const onlyImages = String(req.query.onlyImages) === '1';
   const view = viewFromQuery(req.query.view);
@@ -156,7 +249,7 @@ app.get('/api/roms', (req, res) => {
   const pagination = showAll ? '' : 'LIMIT ? OFFSET ?';
   const queryParams = showAll ? params : [...params, limit, (currentPage - 1) * limit];
   const rows = db.prepare(`
-    SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito
+    SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at
     FROM roms ${finalWhere}
     ORDER BY ${sort} ${dir}, id ASC
     ${pagination}
@@ -192,6 +285,19 @@ app.post('/api/copy-system', (req, res) => {
   try {
     const overwrite = req.body?.overwrite === true || req.body?.overwrite === 1;
     res.json({ ok: true, ...copySystemRoms(req.body?.system, req.body?.destination, { overwrite }) });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.get('/api/import/systems', (_req, res) => {
+  res.json(listRomsSystems());
+});
+
+app.post('/api/import', (req, res) => {
+  try {
+    const rom = importRom(req.body?.system, req.body?.romPath, req.body?.imagePath);
+    res.json({ ok: true, rom });
   } catch (error) {
     res.status(error.status || 500).json({ error: error.message });
   }
@@ -248,4 +354,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { copySystemRoms };
+module.exports = { copySystemRoms, importRom, listRomsSystems };

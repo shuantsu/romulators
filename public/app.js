@@ -69,6 +69,13 @@ function formatBytes(bytes) {
   return `${(bytes / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`;
 }
 
+function formatDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
 function launchCommand(rom) {
   const extension = rom.filename.split('.').pop().toLowerCase();
   const emulator = emulatorBySystem[rom.system] || emulatorByExtension[extension] || '';
@@ -182,6 +189,7 @@ function cardTemplate(rom) {
           </button>
         </div>
         <p class="text-[11px] text-slate-500 truncate" title="${escapeHtml(rom.filename)}">${escapeHtml(rom.filename)}</p>
+        ${rom.added_at ? `<p class="text-[11px] text-slate-600">Adicionado em ${escapeHtml(formatDate(rom.added_at))}</p>` : ''}
         <div class="rounded-lg bg-ink/80 border border-edge/70 p-2.5">
           <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Comando</div>
           <div class="font-mono text-[11px] text-sky-300 break-all leading-relaxed select-all">${escapeHtml(launchCommand(rom))}</div>
@@ -513,6 +521,67 @@ el('reindexBtn').addEventListener('click', async () => {
     toast(error.message, true);
   } finally {
     button.textContent = 'Reindexar';
+    button.disabled = false;
+  }
+});
+
+const importModal = el('importModal');
+
+async function openImport() {
+  const select = el('importSystem');
+  select.innerHTML = '<option value="">Selecione...</option>';
+  el('importInfo').textContent = '';
+  importModal.classList.remove('hidden');
+  importModal.classList.add('flex');
+  try {
+    const systems = await api('/api/import/systems');
+    for (const system of systems) {
+      const option = document.createElement('option');
+      option.value = system;
+      option.textContent = system;
+      select.appendChild(option);
+    }
+  } catch (error) {
+    el('importInfo').textContent = error.message;
+  }
+}
+
+function closeImport() {
+  importModal.classList.add('hidden');
+  importModal.classList.remove('flex');
+}
+
+el('importBtn').addEventListener('click', openImport);
+el('closeImport').addEventListener('click', closeImport);
+importModal.addEventListener('click', (event) => {
+  if (event.target === importModal) closeImport();
+});
+
+el('importForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = el('importSubmit');
+  button.disabled = true;
+  el('importInfo').textContent = 'Importando...';
+  try {
+    const data = await api('/api/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        system: el('importSystem').value,
+        romPath: el('importRomPath').value.trim(),
+        imagePath: el('importImagePath').value.trim()
+      })
+    });
+    toast(`Importado: ${data.rom.name}`);
+    closeImport();
+    el('importForm').reset();
+    systemsCache.clear();
+    await loadStats();
+    await loadSystems();
+    loadRoms({ scroll: false });
+  } catch (error) {
+    el('importInfo').textContent = error.message;
+  } finally {
     button.disabled = false;
   }
 });

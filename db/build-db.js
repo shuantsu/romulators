@@ -6,25 +6,42 @@ const root = path.resolve(__dirname, '..');
 const romsDir = process.env.ROMS_DIR ? path.resolve(process.env.ROMS_DIR) : path.join(root, 'Minimal-Set-base', 'Roms');
 const imagesDir = path.join(root, 'Minimal-Set-images');
 const dbPath = path.join(__dirname, 'roms.sqlite');
+const SAVE_EXTENSIONS = new Set(['.sav', '.srm', '.state', '.frz', '.bkp', '.rtc']);
+
+function findImage(resDir, filename) {
+  if (!fs.existsSync(resDir)) return null;
+  const prefix = `${filename}.`;
+  const matches = fs.readdirSync(resDir)
+    .filter((entry) => entry.startsWith(prefix))
+    .sort();
+  if (!matches.length) return null;
+  const preferred = matches.find((entry) => entry.toLowerCase().endsWith('.png')) || matches[0];
+  return path.resolve(path.join(resDir, preferred));
+}
 
 function walk(dir) {
   const found = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...walk(full));
-    else found.push(full);
+    if (entry.isDirectory()) {
+      found.push(...walk(full));
+      continue;
+    }
+    if (SAVE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) continue;
+    found.push(full);
   }
   return found;
 }
 
-function readFlags() {
-  const empty = { trashed: new Set(), favorites: new Set() };
+function readPrevious() {
+  const empty = { trashed: new Set(), favorites: new Set(), addedAt: new Map() };
   if (!fs.existsSync(dbPath)) return empty;
   try {
     const previous = new DatabaseSync(dbPath, { readOnly: true });
     const columns = previous.prepare('PRAGMA table_info(roms)').all();
     const hasLixeira = columns.some((column) => column.name === 'lixeira');
     const hasFavorito = columns.some((column) => column.name === 'favorito');
+    const hasAddedAt = columns.some((column) => column.name === 'added_at');
     const conditions = [];
     if (hasLixeira) conditions.push('lixeira = 1');
     if (hasFavorito) conditions.push('favorito = 1');
@@ -34,17 +51,24 @@ function readFlags() {
              ${hasFavorito ? 'favorito' : '0 AS favorito'}
       FROM roms WHERE ${conditions.join(' OR ')}
     `).all() : [];
+    const addedAt = new Map();
+    if (hasAddedAt) {
+      for (const row of previous.prepare('SELECT rom_path, added_at FROM roms WHERE added_at IS NOT NULL').all()) {
+        addedAt.set(row.rom_path, row.added_at);
+      }
+    }
     previous.close();
     return {
       trashed: new Set(rows.filter((row) => row.lixeira).map((row) => row.rom_path)),
-      favorites: new Set(rows.filter((row) => row.favorito).map((row) => row.rom_path))
+      favorites: new Set(rows.filter((row) => row.favorito).map((row) => row.rom_path)),
+      addedAt
     };
   } catch {
     return empty;
   }
 }
 
-const flags = readFlags();
+const previous = readPrevious();
 fs.rmSync(dbPath, { force: true });
 
 const db = new DatabaseSync(dbPath);
@@ -61,7 +85,8 @@ db.exec(`
     size INTEGER NOT NULL DEFAULT 0,
     has_image INTEGER NOT NULL DEFAULT 0,
     lixeira INTEGER NOT NULL DEFAULT 0,
-    favorito INTEGER NOT NULL DEFAULT 0
+    favorito INTEGER NOT NULL DEFAULT 0,
+    added_at TEXT
   );
   CREATE INDEX idx_roms_system ON roms(system);
   CREATE INDEX idx_roms_name ON roms(name);
@@ -71,8 +96,8 @@ db.exec(`
 `);
 
 const insert = db.prepare(`
-  INSERT INTO roms (system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO roms (system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 
 let total = 0;
@@ -85,12 +110,14 @@ for (const romPath of walk(romsDir)) {
   const filename = path.basename(romPath);
   const name = filename.replace(/\.[^.]+$/, '');
 
-  const image200 = path.join(imagesDir, '200x200', 'Roms', system, '.res', `${filename}.png`);
-  const image300 = path.join(imagesDir, '300x300', 'Roms', system, '.res', `${filename}.png`);
-  const final200 = fs.existsSync(image200) ? path.resolve(image200) : null;
-  const final300 = fs.existsSync(image300) ? path.resolve(image300) : null;
+  const found200 = findImage(path.join(imagesDir, '200x200', 'Roms', system, '.res'), filename);
+  const found300 = findImage(path.join(imagesDir, '300x300', 'Roms', system, '.res'), filename);
+  const final200 = found200 || found300;
+  const final300 = found300 || found200;
   const hasImage = final200 || final300 ? 1 : 0;
   const absolutePath = path.resolve(romPath);
+  const stats = fs.statSync(romPath);
+  const addedAt = previous.addedAt.get(absolutePath) || stats.mtime.toISOString();
 
   insert.run(
     system,
@@ -99,10 +126,11 @@ for (const romPath of walk(romsDir)) {
     absolutePath,
     final200,
     final300,
-    fs.statSync(romPath).size,
+    stats.size,
     hasImage,
-    flags.trashed.has(absolutePath) ? 1 : 0,
-    flags.favorites.has(absolutePath) ? 1 : 0
+    previous.trashed.has(absolutePath) ? 1 : 0,
+    previous.favorites.has(absolutePath) ? 1 : 0,
+    addedAt
   );
 
   total += 1;
