@@ -162,7 +162,7 @@ function cardTemplate(rom) {
   const favoriteLabel = rom.favorito ? `Remover ${rom.name} dos favoritos` : `Adicionar ${rom.name} aos favoritos`;
   const favoriteColor = rom.favorito ? 'text-rose-400' : 'text-slate-400';
   return `
-    <article data-rom-id="${rom.id}" style="view-transition-name: rom-${rom.id}" class="card rom-card rounded-xl border border-edge bg-panel/70 overflow-hidden flex flex-col">
+    <article data-rom-id="${rom.id}" class="card rom-card rounded-xl border border-edge bg-panel/70 overflow-hidden flex flex-col">
       <div class="relative aspect-square bg-[#070a0f] border-b border-edge/60 overflow-hidden grid place-items-center">
         <img src="/api/rom/${rom.id}/image" alt="${escapeHtml(rom.name)}" loading="lazy"
           class="w-full h-full object-contain p-3" onerror="${imageError}">
@@ -342,8 +342,17 @@ async function applyFlagChange(before, after) {
 
   const card = el('grid').querySelector(`[data-rom-id="${after.id}"]`);
   const staysInView = belongsToView(after);
-  if (card && staysInView) await withCardTransition(() => card.replaceWith(buildCard(after)));
-  else if (card && !staysInView) await withCardTransition(() => card.remove());
+  if (card) {
+    const transitionName = `rom-${after.id}`;
+    card.style.viewTransitionName = transitionName;
+    const replacement = staysInView ? buildCard(after) : null;
+    if (replacement) replacement.style.viewTransitionName = transitionName;
+    await withCardTransition(() => {
+      if (replacement) card.replaceWith(replacement);
+      else card.remove();
+    });
+    if (replacement) replacement.style.viewTransitionName = '';
+  }
 
   updateStatsCache(before, after);
   updateSystemsCache(before, after);
