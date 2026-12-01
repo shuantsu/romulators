@@ -337,7 +337,11 @@ async function runCommand(id) {
       statsCache.totalOpens = (Number(statsCache.totalOpens) || 0) + 1;
       renderStats(statsCache);
     }
-    if (state.sort === 'open_count') await loadRoms({ scroll: false });
+    if (state.sort === 'open_count') {
+      await loadRoms({ scroll: false });
+      const card = el('grid').querySelector(`[data-rom-id="${id}"]`);
+      if (card) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
     toast(`Aberto pela ${data.open_count}ª vez`);
   } catch (error) {
     toast(error.message, true);
