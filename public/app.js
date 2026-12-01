@@ -76,6 +76,11 @@ function formatDate(value) {
   return date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+function formatOpenCount(value) {
+  const count = Number(value) || 0;
+  return `Aberto ${count.toLocaleString('pt-BR')} ${count === 1 ? 'vez' : 'vezes'}`;
+}
+
 function launchCommand(rom) {
   const extension = rom.filename.split('.').pop().toLowerCase();
   const emulator = emulatorBySystem[rom.system] || emulatorByExtension[extension] || '';
@@ -103,6 +108,7 @@ function renderStats(stats) {
   el('statImages').textContent = stats.images.toLocaleString('pt-BR');
   el('statSystems').textContent = stats.systems;
   el('statSize').textContent = formatBytes(stats.bytes);
+  el('statOpens').textContent = (stats.totalOpens ?? 0).toLocaleString('pt-BR');
   el('trashCount').textContent = stats.lixeira.toLocaleString('pt-BR');
   el('favoriteCount').textContent = stats.favoritos.toLocaleString('pt-BR');
 }
@@ -190,6 +196,7 @@ function cardTemplate(rom) {
         </div>
         <p class="text-[11px] text-slate-500 truncate" title="${escapeHtml(rom.filename)}">${escapeHtml(rom.filename)}</p>
         ${rom.added_at ? `<p class="text-[11px] text-slate-600">Adicionado em ${escapeHtml(formatDate(rom.added_at))}</p>` : ''}
+        <p data-open-count class="text-[11px] text-slate-600">${formatOpenCount(rom.open_count)}</p>
         <div class="rounded-lg bg-ink/80 border border-edge/70 p-2.5">
           <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Comando</div>
           <div class="font-mono text-[11px] text-sky-300 break-all leading-relaxed select-all">${escapeHtml(launchCommand(rom))}</div>
@@ -296,11 +303,25 @@ async function copyPath(id) {
 }
 
 async function runCommand(id) {
+  const button = el('grid').querySelector(`[data-run-id="${id}"]`);
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
   try {
-    await api(`/api/rom/${id}/run`, { method: 'POST' });
-    toast('Comando executado');
+    const data = await api(`/api/rom/${id}/run`, { method: 'POST' });
+    const rom = romById.get(id);
+    if (rom) rom.open_count = data.open_count;
+    const counter = el('grid').querySelector(`[data-rom-id="${id}"] [data-open-count]`);
+    if (counter) counter.textContent = formatOpenCount(data.open_count);
+    if (statsCache) {
+      statsCache.totalOpens = (Number(statsCache.totalOpens) || 0) + 1;
+      renderStats(statsCache);
+    }
+    if (state.sort === 'open_count') await loadRoms({ scroll: false });
+    toast(`Aberto pela ${data.open_count}ª vez`);
   } catch (error) {
     toast(error.message, true);
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 

@@ -30,6 +30,9 @@ function openDb() {
   if (!columns.some((column) => column.name === 'added_at')) {
     database.exec('ALTER TABLE roms ADD COLUMN added_at TEXT');
   }
+  if (!columns.some((column) => column.name === 'open_count')) {
+    database.exec('ALTER TABLE roms ADD COLUMN open_count INTEGER NOT NULL DEFAULT 0');
+  }
   return database;
 }
 
@@ -50,6 +53,14 @@ function launchCommand(rom) {
   const extension = rom.filename.split('.').pop().toLowerCase();
   const emulator = emulatorBySystem[rom.system] || emulatorByExtension[extension] || '';
   return `${emulator} "${rom.rom_path}"`.trim();
+}
+
+function launchParts(rom) {
+  const extension = rom.filename.split('.').pop().toLowerCase();
+  const emulator = String(emulatorBySystem[rom.system] || emulatorByExtension[extension] || '').trim();
+  if (!emulator) return null;
+  const [executable, ...args] = emulator.split(/\s+/);
+  return { executable, args: [...args, rom.rom_path] };
 }
 
 function copySystemRoms(system, destinationDir, { overwrite = false } = {}) {
@@ -172,7 +183,7 @@ function importRom(system, romSourcePath, imageSourcePath) {
     );
 
     return db.prepare(`
-      SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at
+      SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at, open_count
       FROM roms WHERE id = ?
     `).get(info.lastInsertRowid);
   } catch (error) {
@@ -194,7 +205,8 @@ app.get('/api/stats', (_req, res) => {
            COUNT(DISTINCT CASE WHEN lixeira = 0 THEN system END) AS systems,
            SUM(CASE WHEN lixeira = 0 THEN size ELSE 0 END) AS bytes,
            SUM(lixeira) AS lixeira,
-           SUM(CASE WHEN lixeira = 0 AND favorito = 1 THEN 1 ELSE 0 END) AS favoritos
+           SUM(CASE WHEN lixeira = 0 AND favorito = 1 THEN 1 ELSE 0 END) AS favoritos,
+           SUM(open_count) AS totalOpens
     FROM roms
   `).get();
   res.json({
@@ -203,7 +215,8 @@ app.get('/api/stats', (_req, res) => {
     systems: stats.systems ?? 0,
     bytes: stats.bytes ?? 0,
     lixeira: stats.lixeira ?? 0,
-    favoritos: stats.favoritos ?? 0
+    favoritos: stats.favoritos ?? 0,
+    totalOpens: stats.totalOpens ?? 0
   });
 });
 
@@ -219,7 +232,7 @@ app.get('/api/systems', (req, res) => {
 app.get('/api/roms', (req, res) => {
   const search = String(req.query.q || '').trim();
   const system = String(req.query.system || '').trim();
-  const sort = ['name', 'system', 'size', 'filename', 'added_at'].includes(req.query.sort) ? req.query.sort : 'name';
+  const sort = ['name', 'system', 'size', 'filename', 'added_at', 'open_count'].includes(req.query.sort) ? req.query.sort : 'name';
   const dir = String(req.query.dir).toUpperCase() === 'DESC' ? 'DESC' : 'ASC';
   const onlyImages = String(req.query.onlyImages) === '1';
   const view = viewFromQuery(req.query.view);
@@ -249,7 +262,7 @@ app.get('/api/roms', (req, res) => {
   const pagination = showAll ? '' : 'LIMIT ? OFFSET ?';
   const queryParams = showAll ? params : [...params, limit, (currentPage - 1) * limit];
   const rows = db.prepare(`
-    SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at
+    SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at, open_count
     FROM roms ${finalWhere}
     ORDER BY ${sort} ${dir}, id ASC
     ${pagination}
@@ -273,15 +286,27 @@ app.get('/api/rom/:id/image', (req, res) => {
   fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
 });
 
-app.post('/api/rom/:id/run', (req, res) => {
-  const row = db.prepare('SELECT system, filename, rom_path FROM roms WHERE id = ?').get(Number(req.params.id));
+app.post('/api/rom/:id/run', async (req, res) => {
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT system, filename, rom_path FROM roms WHERE id = ?').get(id);
   if (!row) return res.status(404).json({ error: 'ROM nao encontrada' });
+
+  const parts = launchParts(row);
+  if (!parts) return res.status(400).json({ error: 'Emulador nao mapeado para esta ROM' });
 
   const command = launchCommand(row);
   try {
-    const child = spawn(command, { shell: true, detached: true, stdio: 'ignore', windowsHide: true });
-    child.unref();
-    res.json({ ok: true, command });
+    const openCount = await new Promise((resolve, reject) => {
+      const child = spawn(parts.executable, parts.args, { detached: true, stdio: 'ignore', windowsHide: true });
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        const info = db.prepare('UPDATE roms SET open_count = open_count + 1 WHERE id = ?').run(id);
+        if (!info.changes) return reject(new Error('ROM nao encontrada'));
+        resolve(db.prepare('SELECT open_count FROM roms WHERE id = ?').get(id).open_count);
+      });
+    });
+    res.json({ ok: true, command, open_count: openCount });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
