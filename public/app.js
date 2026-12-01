@@ -340,7 +340,12 @@ async function runCommand(id) {
     if (state.sort === 'open_count') {
       await loadRoms({ scroll: false });
       const card = el('grid').querySelector(`[data-rom-id="${id}"]`);
-      if (card) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      if (card) {
+        const header = document.querySelector('header');
+        const offset = header ? header.offsetHeight : 0;
+        const top = card.getBoundingClientRect().top + window.scrollY - offset;
+        window.scrollTo({ top, behavior: 'smooth' });
+      }
     }
     toast(`Aberto pela ${data.open_count}ª vez`);
   } catch (error) {
