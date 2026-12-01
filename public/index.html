@@ -134,7 +134,11 @@
 
     <div class="flex items-center justify-between mb-4">
       <p class="text-sm text-slate-400"><span id="resultCount" class="font-semibold text-white">0</span> resultados</p>
-      <p class="text-xs text-slate-600">Fonte: <span class="text-slate-500">db/roms.sqlite</span></p>
+      <div class="flex items-center gap-2" role="group" aria-label="Ordenação rápida">
+        <span class="text-xs text-slate-600">Ordenar:</span>
+        <button id="quickAlpha" type="button" aria-pressed="true" class="px-2.5 py-1 text-xs rounded-md border border-amber-400 text-amber-300 bg-panel transition">Alfabético</button>
+        <button id="quickPlayed" type="button" aria-pressed="false" title="Mais jogados primeiro; em empate, ordem alfabética" class="px-2.5 py-1 text-xs rounded-md border border-edge bg-panel text-slate-400 hover:border-amber-400/60 hover:text-amber-300 transition">Mais jogados</button>
+      </div>
     </div>
 
     <section id="grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"></section>

@@ -56,6 +56,27 @@ function syncViewControls() {
   }
 }
 
+function syncQuickSort() {
+  for (const [id, sort, dir] of [['quickAlpha', 'name', 'ASC'], ['quickPlayed', 'open_count', 'DESC']]) {
+    const button = el(id);
+    const active = state.sort === sort && state.dir === dir;
+    button.setAttribute('aria-pressed', String(active));
+    button.classList.toggle('border-edge', !active);
+    button.classList.toggle('text-slate-400', !active);
+    button.classList.toggle('border-amber-400', active);
+    button.classList.toggle('text-amber-300', active);
+  }
+}
+
+function setQuickSort(sort, dir, value) {
+  state.sort = sort;
+  state.dir = dir;
+  state.page = 1;
+  el('sort').value = value;
+  syncQuickSort();
+  loadRoms();
+}
+
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (char) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -462,8 +483,12 @@ el('sort').addEventListener('change', (event) => {
   state.sort = sort;
   state.dir = dir || 'ASC';
   state.page = 1;
+  syncQuickSort();
   loadRoms();
 });
+
+el('quickAlpha').addEventListener('click', () => setQuickSort('name', 'ASC', 'name'));
+el('quickPlayed').addEventListener('click', () => setQuickSort('open_count', 'DESC', 'open_count:desc'));
 
 el('pageSize').addEventListener('change', (event) => {
   const value = event.target.value;
@@ -617,6 +642,7 @@ window.addEventListener('storage', (event) => {
 readPagination();
 syncPaginationControls();
 syncViewControls();
+syncQuickSort();
 loadStats();
 primeSystems().then(() => loadSystems()).catch(() => loadSystems());
 loadRoms();

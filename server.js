@@ -261,10 +261,15 @@ app.get('/api/roms', (req, res) => {
   const currentPage = showAll ? 1 : page;
   const pagination = showAll ? '' : 'LIMIT ? OFFSET ?';
   const queryParams = showAll ? params : [...params, limit, (currentPage - 1) * limit];
+  const orderBy = sort === 'open_count'
+    ? `ORDER BY open_count ${dir}, name COLLATE NOCASE ASC, id ASC`
+    : sort === 'name'
+      ? `ORDER BY name COLLATE NOCASE ${dir}, id ASC`
+      : `ORDER BY ${sort} ${dir}, id ASC`;
   const rows = db.prepare(`
     SELECT id, system, name, filename, rom_path, image_200, image_300, size, has_image, lixeira, favorito, added_at, open_count
     FROM roms ${finalWhere}
-    ORDER BY ${sort} ${dir}, id ASC
+    ${orderBy}
     ${pagination}
   `).all(...queryParams);
 
