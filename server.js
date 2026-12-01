@@ -308,7 +308,7 @@ app.post('/api/rom/:id/run', async (req, res) => {
   const command = launchCommand(row);
   try {
     const openCount = await new Promise((resolve, reject) => {
-      const child = spawn(parts.executable, parts.args, { detached: true, stdio: 'ignore', windowsHide: true });
+      const child = spawn(parts.executable, parts.args, { detached: true, stdio: 'ignore' });
       child.once('error', reject);
       child.once('spawn', () => {
         child.unref();
