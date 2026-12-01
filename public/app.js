@@ -171,7 +171,7 @@ function cardTemplate(rom) {
   return `
     <article data-rom-id="${rom.id}" class="card rom-card rounded-xl border border-edge bg-panel/70 overflow-hidden flex flex-col">
       <div class="relative aspect-square bg-[#070a0f] border-b border-edge/60 overflow-hidden grid place-items-center">
-        <img src="/api/rom/${rom.id}/image" alt="${escapeHtml(rom.name)}" loading="lazy"
+        <img src="/api/rom/${rom.id}/image?v=${encodeURIComponent(`${rom.system}/${rom.filename}`)}" alt="${escapeHtml(rom.name)}" loading="lazy"
           class="w-full h-full object-contain p-3" onerror="${imageError}">
         <div class="hidden absolute inset-0 place-items-center text-slate-700 text-xs">sem imagem</div>
         <span class="absolute top-2 left-2 text-[10px] px-2 py-1 rounded bg-black/70 text-amber-300 border border-amber-400/20">

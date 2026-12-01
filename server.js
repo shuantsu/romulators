@@ -262,7 +262,13 @@ app.get('/api/rom/:id/image', (req, res) => {
   const row = db.prepare('SELECT image_300, image_200 FROM roms WHERE id = ?').get(Number(req.params.id));
   const file = row && (row.image_300 || row.image_200);
   if (!file || !fs.existsSync(file)) return res.status(404).type('text/plain').send('Imagem indisponivel');
-  res.set('Cache-Control', 'public, max-age=86400');
+
+  const stats = fs.statSync(file);
+  const etag = `"${stats.size.toString(16)}-${Math.floor(stats.mtimeMs).toString(16)}"`;
+  res.set('ETag', etag);
+  res.set('Last-Modified', stats.mtime.toUTCString());
+  res.set('Cache-Control', 'public, no-cache');
+  if (req.headers['if-none-match'] === etag) return res.status(304).end();
   res.type(path.extname(file));
   fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
 });
