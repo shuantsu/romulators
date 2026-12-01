@@ -1,4 +1,5 @@
 const PAGINATION_KEY = 'roms-pagination';
+const SORT_KEY = 'roms-sort';
 const PAGE_SIZES = ['10', '20', '50', '100', 'all'];
 
 const state = {
@@ -45,6 +46,27 @@ function syncPaginationControls() {
   el('pageSize').value = String(state.limit);
 }
 
+function readSort() {
+  try {
+    const value = localStorage.getItem(SORT_KEY);
+    if (!value) return;
+    const [sort, dir] = value.split(':');
+    state.sort = sort;
+    state.dir = dir || 'ASC';
+    el('sort').value = value;
+  } catch {
+    return;
+  }
+}
+
+function persistSort() {
+  try {
+    localStorage.setItem(SORT_KEY, el('sort').value);
+  } catch {
+    return;
+  }
+}
+
 function syncViewControls() {
   for (const [view, id] of [['jogos', 'gamesBtn'], ['lixeira', 'trashBtn'], ['favoritos', 'favoritesBtn']]) {
     const button = el(id);
@@ -73,6 +95,7 @@ function setQuickSort(sort, dir, value) {
   state.dir = dir;
   state.page = 1;
   el('sort').value = value;
+  persistSort();
   syncQuickSort();
   loadRoms();
 }
@@ -475,6 +498,7 @@ el('sort').addEventListener('change', (event) => {
   state.sort = sort;
   state.dir = dir || 'ASC';
   state.page = 1;
+  persistSort();
   syncQuickSort();
   loadRoms();
 });
@@ -633,6 +657,7 @@ window.addEventListener('storage', (event) => {
 
 readPagination();
 syncPaginationControls();
+readSort();
 syncViewControls();
 syncQuickSort();
 loadStats();
