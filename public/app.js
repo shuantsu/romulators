@@ -52,7 +52,7 @@ function readSort() {
     if (!value) return;
     const [sort, dir] = value.split(':');
     state.sort = sort;
-    state.dir = dir || 'ASC';
+    state.dir = (dir || 'ASC').toUpperCase();
     el('sort').value = value;
   } catch {
     return;
@@ -496,7 +496,7 @@ el('onlyImages').addEventListener('change', (event) => {
 el('sort').addEventListener('change', (event) => {
   const [sort, dir] = event.target.value.split(':');
   state.sort = sort;
-  state.dir = dir || 'ASC';
+  state.dir = (dir || 'ASC').toUpperCase();
   state.page = 1;
   persistSort();
   syncQuickSort();
