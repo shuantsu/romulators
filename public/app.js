@@ -99,7 +99,12 @@ function formatDate(value) {
 
 function formatOpenCount(value) {
   const count = Number(value) || 0;
+  if (count === 0) return 'Nunca foi jogado';
   return `Aberto ${count.toLocaleString('pt-BR')} ${count === 1 ? 'vez' : 'vezes'}`;
+}
+
+function openCountClass(value) {
+  return (Number(value) || 0) > 0 ? 'text-amber-300' : 'text-white';
 }
 
 function launchCommand(rom) {
@@ -217,15 +222,10 @@ function cardTemplate(rom) {
         </div>
         <p class="text-[11px] text-slate-500 truncate" title="${escapeHtml(rom.filename)}">${escapeHtml(rom.filename)}</p>
         ${rom.added_at ? `<p class="text-[11px] text-slate-600">Adicionado em ${escapeHtml(formatDate(rom.added_at))}</p>` : ''}
-        <p data-open-count class="text-[11px] text-slate-600">${formatOpenCount(rom.open_count)}</p>
-        <div class="rounded-lg bg-ink/80 border border-edge/70 p-2.5">
-          <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1">Comando</div>
-          <div class="font-mono text-[11px] text-sky-300 break-all leading-relaxed select-all">${escapeHtml(launchCommand(rom))}</div>
-        </div>
+        <p data-open-count class="text-sm font-semibold tracking-tight ${openCountClass(rom.open_count)}">${formatOpenCount(rom.open_count)}</p>
         <div class="flex items-center justify-between gap-2 mt-auto pt-1">
           <span class="text-[11px] text-slate-600">${formatBytes(rom.size)}</span>
           <div class="flex gap-2">
-            <button data-copy-id="${rom.id}" class="px-2.5 py-1.5 text-[11px] rounded-md border border-edge hover:border-amber-400/60 hover:text-amber-300 transition">Copiar</button>
             <button data-run-id="${rom.id}" class="px-2.5 py-1.5 text-[11px] rounded-md border border-edge hover:border-emerald-400/60 hover:text-emerald-300 transition">Executar comando</button>
           </div>
         </div>
@@ -305,24 +305,6 @@ function debounce(fn, delay) {
   };
 }
 
-async function copyPath(id) {
-  const rom = romById.get(id);
-  if (!rom) return;
-  const command = launchCommand(rom);
-  try {
-    await navigator.clipboard.writeText(command);
-    toast('Comando copiado');
-  } catch {
-    const helper = document.createElement('textarea');
-    helper.value = command;
-    document.body.appendChild(helper);
-    helper.select();
-    document.execCommand('copy');
-    helper.remove();
-    toast('Comando copiado');
-  }
-}
-
 async function runCommand(id) {
   const button = el('grid').querySelector(`[data-run-id="${id}"]`);
   if (button?.disabled) return;
@@ -332,7 +314,10 @@ async function runCommand(id) {
     const rom = romById.get(id);
     if (rom) rom.open_count = data.open_count;
     const counter = el('grid').querySelector(`[data-rom-id="${id}"] [data-open-count]`);
-    if (counter) counter.textContent = formatOpenCount(data.open_count);
+    if (counter) {
+      counter.textContent = formatOpenCount(data.open_count);
+      counter.className = `text-sm font-semibold tracking-tight ${openCountClass(data.open_count)}`;
+    }
     if (statsCache) {
       statsCache.totalOpens = (Number(statsCache.totalOpens) || 0) + 1;
       renderStats(statsCache);
@@ -463,8 +448,6 @@ el('grid').addEventListener('click', (event) => {
     const flag = !rom?.favorito;
     return setFlag(Number(favoriteButton.dataset.favoriteId), 'favorito', flag, flag ? 'Adicionado aos favoritos' : 'Removido dos favoritos');
   }
-  const copyButton = event.target.closest('[data-copy-id]');
-  if (copyButton) return copyPath(Number(copyButton.dataset.copyId));
   const runButton = event.target.closest('[data-run-id]');
   if (runButton) return runCommand(Number(runButton.dataset.runId));
 });
